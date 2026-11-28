@@ -337,6 +337,7 @@ function QuickHeal_Paladin_FindHoTSpellToUse(target, healType, forceMaxRank, max
     local maxRankHS = table.getn(SpellIDsHS)
 
     debug(string.format("Found HS up to rank %d", maxRankHS))
+    healneed = QuickHeal_ApplyHealMargin(healneed)
 
     -- Check if Holy Shock is on cooldown (Nampower)
     if maxRankHS >= 1 and GetSpellIdForName then
@@ -401,12 +402,12 @@ function QuickHeal_Command_Paladin(msg)
                 QuickHeal(arg1, nil, nil, true)
                 return
             end
-            if arg2 == "hs" and arg3 == "fh" then
-                QuickHOT(arg1, nil, nil, true, true)
+            if (arg2 == "hs" or arg2 == "holyshock") and arg3 == "fh" then
+                QuickHolyShock(arg1, nil, true, true)
                 return
             end
-            if arg2 == "hs" and arg3 == "max" then
-                QuickHOT(arg1, nil, nil, true, false)
+            if (arg2 == "hs" or arg2 == "holyshock") and arg3 == "max" then
+                QuickHolyShock(arg1, nil, true, false)
                 return
             end
         end
@@ -440,17 +441,17 @@ function QuickHeal_Command_Paladin(msg)
             QuickHeal(nil, nil, nil, true)
             return
         end
-        if arg4 == "hs" and arg5 == "max" then
-            QuickHOT(nil, nil, nil, true, false)
+        if (arg4 == "hs" or arg4 == "holyshock") and arg5 == "max" then
+            QuickHolyShock(nil, nil, true, false)
             return
         end
-        if arg4 == "hs" and arg5 == "fh" then
-            QuickHOT(nil, nil, nil, true, true)
+        if (arg4 == "hs" or arg4 == "holyshock") and arg5 == "fh" then
+            QuickHolyShock(nil, nil, true, true)
             return
         end
         if arg4 == "player" or arg4 == "target" or arg4 == "targettarget" or arg4 == "party" or arg4 == "subgroup" or arg4 == "mt" or arg4 == "nonmt" then
-            if arg5 == "hs" then
-                QuickHOT(arg4, nil, nil, false, false)
+            if arg5 == "hs" or arg5 == "holyshock" then
+                QuickHolyShock(arg4, nil, false, false)
                 return
             end
             if arg5 == "heal" then
@@ -494,8 +495,8 @@ function QuickHeal_Command_Paladin(msg)
         QuickHeal()
         return
     end
-    if cmd == "hs" then
-        QuickHOT()
+    if cmd == "hs" or cmd == "holyshock" then
+        QuickHolyShock()
         return
     end
     if cmd == "hot" then
@@ -522,10 +523,11 @@ function QuickHeal_Command_Paladin(msg)
     writeLine("/qh reset - Reset configuration to default parameters.")
     writeLine("/qh [mask] [type] [mod] - Heals the ally who needs it most.")
     writeLine(" [mask]: player, target, targettarget, party, mt, nonmt, subgroup")
-    writeLine("/qh nearby [yards] - Heals the most hurt friendly unit within [yards] (default 40), in your group or not. Requires SuperWoW.")
+    writeLine("/qh nearby [yards] [type] [mod] - Like /qh [type] [mod], for any friendly unit within [yards] (default 40), in your group or not. Requires SuperWoW.")
     writeLine("/qh sound [on|off] - Toggles the warning sound on excessive overheal.")
     writeLine("/qh stopcast [on|off] - Toggles cancelling heals that are no longer needed (see /qh cfg for its settings).")
-    writeLine(" [type]: heal (direct heal), hs (Holy Shock)")
+    writeLine("/qh cancelhealthy [on|off] - Toggles stopping a heal as soon as its target is above the healing threshold (full, for precasts).")
+    writeLine(" [type]: heal (direct heal), hs | holyshock (Holy Shock; nothing while on cooldown)")
     writeLine(" [mod]: max (max rank), fh (firehose - max rank, no hp check)")
 end
 

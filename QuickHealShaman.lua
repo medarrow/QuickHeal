@@ -532,6 +532,7 @@ function QuickHeal_Command_Shaman(msg)
     writeLine("/qh nearby [yards] - Heals the most hurt friendly unit within [yards] (default 40), in your group or not. Requires SuperWoW.")
     writeLine("/qh sound [on|off] - Toggles the warning sound on excessive overheal.")
     writeLine("/qh stopcast [on|off] - Toggles cancelling heals that are no longer needed (see /qh cfg for its settings).")
+    writeLine("/qh cancelhealthy [on|off] - Toggles stopping a heal as soon as its target is above the healing threshold (full, for precasts).")
     writeLine(" [type]: heal (Healing Wave/LHW), chainheal (Chain Heal)")
     writeLine(" [mod]: max (max rank)")
 end

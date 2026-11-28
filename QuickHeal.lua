@@ -62,6 +62,7 @@ local DQHV = { -- Default values
     StopcastEnabled = false,
     MaxOverhealPercent = 50,                       -- Stopcast: cancel when more than this % of the heal would be overheal (0 = never)
     StopcastCheckWindow = 0,                       -- Stopcast: only cancel in the last N seconds of the cast (0 = any time)
+    StopcastHealthy = false,                       -- Cancel at once when the heal's target is above the threshold (or full, for precasts)
     MTList = {},
     SkipList = {},
     MinrankValueNH = 1,                            -- Minimum rank for Normal Heal (HW/HT/etc)
@@ -1578,6 +1579,8 @@ end
 -- State of the cast being monitored (see StartMonitor)
 local MonitorIsPrecast = false   -- target was already above the healing threshold (aggro precast / test mode)
 local MonitorSoundPlayed = false -- overheal warning sound already played for this heal
+local MonitorIsExplicit = false  -- the spell was chosen by the caller (e.g. Prayer of Healing), not by QuickHeal
+local NextHealIsExplicit = false -- set by QuickHeal() for the heal it is about to start
 local MonitorCastStarted = false -- SPELLCAST_START seen for this heal
 local MonitorCastEnd = nil       -- GetTime() at which the cast is expected to finish
 
@@ -1634,9 +1637,23 @@ local function CancelHeal(reason)
     Message(string.format("Heal on %s cancelled: %s", name, reason), "Info", 2)
 end
 
--- Stops the heal when it is no longer useful (Stopcast option). Returns true if it was stopped.
+-- Stops the heal when it is no longer useful. Returns true if it was stopped.
 local function CheckStopcast()
-    if not (HealingTarget and QHV.StopcastEnabled) then return false end
+    if not HealingTarget then return false end
+    -- "Cancel heals on healthy targets" option: at any point of the cast, even with Stopcast off.
+    -- Precasts were started above the threshold on purpose, so they are only cancelled at full health.
+    -- Spells the caller chose (Prayer of Healing, macros naming a spell) and test mode are left alone.
+    if QHV.StopcastHealthy and not MonitorIsExplicit and not QHV.TestMode and CastInProgress() then
+        local pct = MonitorHealthPct()
+        if pct >= 1 then
+            CancelHeal("target is at full health")
+            return true
+        elseif not MonitorIsPrecast and pct >= QHV.RatioFull then
+            CancelHeal("target is above the healing threshold")
+            return true
+        end
+    end
+    if not QHV.StopcastEnabled then return false end
     if UnitIsDeadOrGhost(HealingTarget) then
         CancelHeal("target died")
         return true
@@ -1789,6 +1806,8 @@ function StartMonitor(Target, multiplier)
     MonitorCastEnd = nil;
     MonitorSoundPlayed = false;
     MonitorIsPrecast = MonitorHealthPct() >= QHV.RatioFull;
+    MonitorIsExplicit = NextHealIsExplicit;
+    NextHealIsExplicit = false;
 
     if multiplier then
         HealMultiplier = multiplier;
@@ -3145,18 +3164,35 @@ local function CollectNearbyUnits(range, wantPets, debugOn)
 end
 
 -- Commands shared by every class, handled before the class command:
---   /qh nearby [yards], /qh sound on|off, /qh stopcast on|off
+--   /qh nearby [yards] [type] [mod], /qh sound on|off, /qh stopcast on|off, /qh cancelhealthy on|off
 -- Returns true if msg was one of them.
 function QuickHeal_Command_Nearby(msg)
     if not msg then return false end
     local cmd = string.lower(msg)
-    local _, _, yards = string.find(cmd, "^%s*nearby%s*(%d*)%s*$")
+    local _, _, yards, spell, mod = string.find(cmd, "^%s*nearby%s*(%d*)%s*(%a*)%s*(%a*)%s*$")
     if yards then
-        QuickHeal("nearby", nil, { range = tonumber(yards) })
+        local range = tonumber(yards) or 40
+        local max, fh = (mod == "max"), (mod == "fh")
+        if mod ~= "" and not max and not fh then
+            return false
+        end
+        if spell == "" or spell == "heal" then
+            if fh then return false end
+            QuickHeal("nearby", nil, { range = range }, max)
+        elseif PlayerClass == "paladin" and (spell == "hs" or spell == "holyshock") then
+            QuickHolyShock("nearby", range, max or fh, fh)
+        elseif PlayerClass ~= "paladin" and PlayerClass ~= "shaman" and spell == "hot" then
+            QuickHOT("nearby", nil, { range = range }, max or fh, fh)
+        elseif PlayerClass == "druid" and (spell == "swiftmend" or spell == "sm") and mod == "" then
+            QuickSwiftmend("nearby", range)
+        else
+            return false
+        end
         return true
     end
     local _, _, setting, state = string.find(cmd, "^%s*(%a+)%s*(%a*)%s*$")
     local key = (setting == "sound" and "OverhealMessagePlaySound") or (setting == "stopcast" and "StopcastEnabled")
+        or (setting == "cancelhealthy" and "StopcastHealthy")
     if not key then return false end
     if state == "on" then
         QHV[key] = true
@@ -3169,6 +3205,8 @@ function QuickHeal_Command_Nearby(msg)
     end
     if setting == "sound" then
         writeLine("QuickHeal: Overheal warning sound " .. (QHV[key] and "on" or "off"), 1, 1, 0)
+    elseif setting == "cancelhealthy" then
+        writeLine("QuickHeal: Cancel heals on healthy targets " .. (QHV[key] and "on" or "off"), 1, 1, 0)
     else
         writeLine("QuickHeal: Stopcast " .. (QHV[key] and "on" or "off"), 1, 1, 0)
     end
@@ -3534,13 +3572,20 @@ local function FindWhoToHOT(Restrict, extParam, noHpCheck)
     elseif Restrict == "nonmt" then
         QuickHeal_debug("********** HoT Non MT **********");
         RestrictNonMT = true;
+    elseif Restrict == "nearby" then
+        QuickHeal_debug("********** HoT Nearby **********");
     else
         QuickHeal_debug("********** HoT **********");
     end
 
     -- Gather healable players and pets (cheap checks only)
-    local nPlayers, nPets = CollectScanUnits(RestrictParty, RestrictSubgroup, RestrictMT, RestrictNonMT,
-        PetPriority > 0, debugOn);
+    local nPlayers, nPets;
+    if Restrict == "nearby" then
+        nPlayers, nPets = CollectNearbyUnits((extParam and extParam.range) or 40, PetPriority > 0, debugOn);
+    else
+        nPlayers, nPets = CollectScanUnits(RestrictParty, RestrictSubgroup, RestrictMT, RestrictNonMT,
+            PetPriority > 0, debugOn);
+    end
 
     local healingTarget = nil;
     local healingTargetHealthPct = 1;
@@ -4438,6 +4483,7 @@ function QuickHeal(Target, SpellID, extParam, forceMaxHPS)
     end
 
     if SpellID then
+        NextHealIsExplicit = skipFullCheck;
         ExecuteHeal(Target, SpellID);
     else
         Message("You have no healing spells to cast", "Error", 2);
@@ -4465,6 +4511,14 @@ local function QuickHOT_Inner(Target, SpellID, extParam, forceMaxRank, noHpCheck
             Target = nil;
         else
             Message("You are not in a raid", "Error", 2);
+            return;
+        end
+    elseif Target == "nearby" then
+        if has_superwow then
+            Restrict = Target;
+            Target = nil;
+        else
+            Message("Healing nearby units requires SuperWoW", "Error", 2);
             return;
         end
     end
@@ -4602,19 +4656,50 @@ local swiftmendParam = {
     noTargetMessage = "No one to Swiftmend",
 }
 
-function QuickSwiftmend(Target)
-    local info = QuickHeal_GetSpellInfo(QUICKHEAL_SPELL_SWIFTMEND);
-    local spell = info[0] or info[1];
+-- Returns the spellbook slot of spellName (any rank), or nil with an error message if it is not known
+local function KnownSpellSlot(spellName)
+    local info = QuickHeal_GetSpellInfo(spellName);
+    local spell = info[0] or info[table.getn(info)];
     if not spell then
-        Message("You do not know " .. QUICKHEAL_SPELL_SWIFTMEND, "Error", 2);
-        return;
+        Message("You do not know " .. spellName, "Error", 2);
+        return nil;
     end
-    local start, duration = GetSpellCooldown(spell.SpellID, BOOKTYPE_SPELL);
-    if start and duration and start > 0 and duration > 0 then
+    return spell.SpellID;
+end
+
+-- True while the spell in the given slot is on cooldown (including the global cooldown)
+local function SpellSlotOnCooldown(slot)
+    local start, duration = GetSpellCooldown(slot, BOOKTYPE_SPELL);
+    return start and duration and start > 0 and duration > 0;
+end
+
+-- range: optional, for Target "nearby"
+function QuickSwiftmend(Target, range)
+    local slot = KnownSpellSlot(QUICKHEAL_SPELL_SWIFTMEND);
+    if not slot then return end
+    if SpellSlotOnCooldown(slot) then
         QuickHeal_debug("Swiftmend is on cooldown");
         return;
     end
-    QuickHeal(Target, QUICKHEAL_SPELL_SWIFTMEND, swiftmendParam);
+    local param = swiftmendParam;
+    if range then
+        param = {};
+        for k, v in pairs(swiftmendParam) do param[k] = v end
+        param.range = range;
+    end
+    QuickHeal(Target, QUICKHEAL_SPELL_SWIFTMEND, param);
+end
+
+-- Holy Shock on the unit that needs it most (as /qh hs). Does nothing while it is on cooldown.
+-- Target: as for QuickHOT, including "nearby" (with range); forceMaxRank/noHpCheck: as for QuickHOT
+function QuickHolyShock(Target, range, forceMaxRank, noHpCheck)
+    local slot = KnownSpellSlot(QUICKHEAL_SPELL_HOLY_SHOCK);
+    if not slot then return end
+    if SpellSlotOnCooldown(slot) then
+        QuickHeal_debug("Holy Shock is on cooldown");
+        return;
+    end
+    QuickHOT(Target, nil, range and { range = range } or nil, forceMaxRank, noHpCheck);
 end
 
 function ToggleDownrankWindow()

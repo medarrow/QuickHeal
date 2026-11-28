@@ -475,6 +475,19 @@
                 </FontString>
             </Layer>
 
+            <!-- StopcastHealthy Text -->
+            <Layer level="ARTWORK">
+                <FontString name="QuickHealConfig_TextStopcastHealthy" inherits="GameFontNormalSmall" text="Cancel heals on healthy targets">
+                    <Anchors>
+                        <Anchor point="TOPLEFT">
+                            <Offset>
+                                <AbsDimension x="65" y="-240"/>
+                            </Offset>
+                        </Anchor>
+                    </Anchors>
+                </FontString>
+            </Layer>
+
             <!-- MaxOverhealPercent Text -->
             <Layer level="ARTWORK">
                 <FontString name="QuickHealConfig_TextMaxOverhealPercent" inherits="GameFontNormalSmall" text="">
@@ -834,6 +847,43 @@
                     <OnEnter>
                         GameTooltip:SetOwner(this,"ANCHOR_TOPLEFT");
                         GameTooltip:SetText("Stop casting if target no longer needs healing (dead or already healed by others)");
+                        this.tooltipShown = true;
+                    </OnEnter>
+                    <OnLeave>
+                        GameTooltip:Hide();
+                        this.tooltipShown = false;
+                    </OnLeave>
+                </Scripts>
+            </CheckButton>
+
+            <!-- StopcastHealthy Checkbutton -->
+            <CheckButton name="QuickHealConfig_CheckButtonStopcastHealthy" inherits="OptionsCheckButtonTemplate" checked="false">
+                <Size><AbsDimension x="22" y="22"/></Size>
+                <Anchors>
+                    <Anchor point="TOPLEFT">
+                        <Offset>
+                            <AbsDimension x="35" y="-235"></AbsDimension>
+                        </Offset>
+                    </Anchor>
+                </Anchors>
+                <Scripts>
+                    <OnClick>
+                        if this:GetChecked() then
+                        QuickHealVariables.StopcastHealthy = true;
+                        else
+                        QuickHealVariables.StopcastHealthy = false;
+                        end
+                    </OnClick>
+                    <OnShow>
+                        if QuickHealVariables.StopcastHealthy then
+                        this:SetChecked(true);
+                        else
+                        this:SetChecked(false);
+                        end
+                    </OnShow>
+                    <OnEnter>
+                        GameTooltip:SetOwner(this,"ANCHOR_TOPLEFT");
+                        GameTooltip:SetText("Stop casting as soon as the target (with other healers' incoming heals) is above the General Healing Threshold, at any point of the cast. Aggro precasts are only stopped at full health. Works without Stopcast; ignores the Cancel Window.", nil, nil, nil, nil, 1);
                         this.tooltipShown = true;
                     </OnEnter>
                     <OnLeave>

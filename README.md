@@ -20,6 +20,7 @@ Download QuickHeal into your `Interface/AddOns` folder. Ensure the folder is nam
 | `/qh debug on\|off` | Toggle debug output |
 | `/qh sound on\|off` | Toggle the warning sound on excessive overheal (also on the Messages tab) |
 | `/qh stopcast on\|off` | Toggle stopcasting (also on the General tab) |
+| `/qh cancelhealthy on\|off` | Toggle "Cancel heals on healthy targets" (also on the General tab) |
 | `/qh reset` | Reset configuration to defaults |
 
 ### Target Masks
@@ -35,7 +36,7 @@ Constrain who can be healed by adding a mask before the command:
 | `subgroup` | Configured raid subgroups |
 | `mt` | Main tanks only |
 | `nonmt` | Non-tanks only |
-| `nearby [yards]` | Any friendly unit within `yards` (default 40), grouped or not. Requires SuperWoW; direct heals only |
+| `nearby [yards]` | Any friendly unit within `yards` (default 40), grouped or not. Requires SuperWoW. Works with `heal`, `hot`, `hs` and `swiftmend`, e.g. `/qh nearby 30 hot` |
 
 Examples: `/qh mt` heals only tanks. `/qh nearby 30` heals the most hurt friendly unit within 30 yards. `/qh party hot` casts a HoT on a party member.
 
@@ -161,8 +162,10 @@ Force max rank Regrowth regardless of heal need.
 | Command | Description |
 |---------|-------------|
 | `/qh` | Optimal Holy Light or Flash of Light |
-| `/qh hs` | Holy Shock on lowest health target (cancels autoattack) |
+| `/qh hs` or `/qh holyshock` | Holy Shock on the target missing the most health (cancels autoattack). Does nothing while Holy Shock is on cooldown |
 | `/qh hs max` | Max rank Holy Shock |
+| `/qh [mask] hs` | Holy Shock with a target mask (e.g. `/qh mt holyshock`) |
+| `/qh nearby [yards] hs` | Holy Shock any friendly unit within `yards` (default 40), grouped or not. Requires SuperWoW |
 | `/qh heal max` | Max rank Flash of Light (or Holy Light with Holy Judgement buff) |
 
 ### Blessing of Protection
@@ -262,6 +265,8 @@ QuickHeal includes intelligent stopcasting to prevent wasted heals. When a heal 
 2. **Line of Sight lost** — stops if target moves behind a wall (requires UnitXP).
 3. **Heal no longer needed** — stops if the target (plus other healers' incoming heals) is back above the General Healing Threshold.
 4. **Overheal threshold exceeded** — stops if the heal would waste too much health.
+
+**Cancel heals on healthy targets** (separate option, General tab) stops a heal at any point of the cast as soon as its target, counting other healers' incoming heals, is above the General Healing Threshold. It works without Stopcast and ignores the Cancel Window. Aggro precasts are only stopped once the target is at full health; spells you name yourself (Prayer of Healing, `/script QuickHeal(nil,'Spell')`) and test mode are not affected.
 
 Conditions 2–4 are only checked once the cast has started and inside the Cancel Window. Conditions 3 and 4 are skipped for heals that were started on a target already above the threshold (aggro precasts, explicit-spell casts such as Prayer of Healing, test mode).
 
