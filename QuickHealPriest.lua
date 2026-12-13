@@ -59,7 +59,7 @@ local function GetPriestModifiers()
     mods.hotMod30 = (3.0 / 3.5) * totalBonus
 
     -- Spiritual Healing - 6% per rank
-    local shRank = QuickHeal_GetTalentRank(2, 15)
+    local shRank = QuickHeal_GetTalentRank(2, 16)
     mods.shMod = 1 + 6 * shRank / 100
 
     -- Improved Healing - reduces mana by 5% per rank
@@ -180,9 +180,18 @@ function QuickHeal_Priest_FindHealSpellToUse(target, healType, multiplier, force
     local ihMod                                      = mods.ihMod
     local healMod15, healMod20, healMod25, healMod30 = mods.healMod15, mods.healMod20, mods.healMod25, mods.healMod30
 
-    -- Book of Prayer path - alternate between Greater Heal and Flash Heal
-    if healType == "book" and not forceGH and maxRankGH >= 1 and maxRankFH >= 1 then
+    -- Forced spell (/qh gh, /qh fl): only that spell, max rank allowed by the sliders with "max"
+    local forcedSpell = (healType == "gh" or healType == "fl")
+    if forcedSpell and forceMaxHPS then
+        healneed = 1000000
+    end
+
+    -- Book of Prayer path - alternate between Greater Heal and Flash Heal (also the forced-spell path)
+    if (healType == "book" and not forceGH and maxRankGH >= 1 and maxRankFH >= 1) or forcedSpell then
         local useGH = (QH_BookLastSpell ~= "gh") -- default to GH if nil or last was FH
+        if forcedSpell then
+            useGH = (healType == "gh")
+        end
         if useGH then
             -- Use Greater Heal path (same rank selection as normal heal)
             if Health < QuickHealVariables.RatioFull or QHV.TestMode or (QHV.PrecastAggro and QuickHeal_UnitHasAggro(target)) then
@@ -201,7 +210,7 @@ function QuickHeal_Priest_FindHealSpellToUse(target, healType, multiplier, force
                 if (healneed > (1768 + healMod30) * K * shMod or 12 <= minRankNH) and ManaLeft >= 674 * ihMod and maxRankGH >= 5 and downRankNH >= 12 and SpellIDsGH[5] then
                     SpellID = SpellIDsGH[5]; HealSize = (1768 + healMod30) * shMod
                 end
-                if SpellID then QH_BookLastSpell = "gh" end
+                if SpellID and not forcedSpell then QH_BookLastSpell = "gh" end
             end
         else
             -- Use Flash Heal path
@@ -227,10 +236,11 @@ function QuickHeal_Priest_FindHealSpellToUse(target, healType, multiplier, force
                 if (healneed > (769 + healMod15) * k * shMod or 7 <= minRankFH) and ManaLeft >= 380 and maxRankFH >= 7 and downRankFH >= 7 and SpellIDsFH[7] then
                     SpellID = SpellIDsFH[7]; HealSize = (769 + healMod15) * shMod
                 end
-                if SpellID then QH_BookLastSpell = "fh" end
+                if SpellID and not forcedSpell then QH_BookLastSpell = "fh" end
             end
         end
         if SpellID then return SpellID, HealSize * HDB end
+        if forcedSpell then return nil, 0 end
     end
 
     -- Hazza'rah buff path - force Greater Heal
@@ -611,6 +621,14 @@ function QuickHeal_Command_Priest(msg)
                 QuickHeal(arg1, nil, nil, true)
                 return
             end
+            if arg2 == "gh" and arg3 == "max" then
+                QuickHeal(arg1, nil, {healType = "gh"}, true)
+                return
+            end
+            if arg2 == "fl" and arg3 == "max" then
+                QuickHeal(arg1, nil, {healType = "fl"}, true)
+                return
+            end
             if arg2 == "hot" and arg3 == "fh" then
                 QuickHOT(arg1, nil, nil, true, true)
                 return
@@ -650,6 +668,14 @@ function QuickHeal_Command_Priest(msg)
             QuickHeal(nil, nil, nil, true)
             return
         end
+        if arg4 == "gh" and arg5 == "max" then
+            QuickHeal(nil, nil, {healType = "gh"}, true)
+            return
+        end
+        if arg4 == "fl" and arg5 == "max" then
+            QuickHeal(nil, nil, {healType = "fl"}, true)
+            return
+        end
         if arg4 == "hot" and arg5 == "max" then
             QuickHOT(nil, nil, nil, true, false)
             return
@@ -665,6 +691,14 @@ function QuickHeal_Command_Priest(msg)
             end
             if arg5 == "heal" then
                 QuickHeal(arg4, nil, nil, false)
+                return
+            end
+            if arg5 == "gh" then
+                QuickHeal(arg4, nil, {healType = "gh"})
+                return
+            end
+            if arg5 == "fl" then
+                QuickHeal(arg4, nil, {healType = "fl"})
                 return
             end
             if arg5 == "book" then
@@ -702,6 +736,14 @@ function QuickHeal_Command_Priest(msg)
     end
     if cmd == "dll" then
         QuickHeal_ReportDLLStatus()
+        return
+    end
+    if cmd == "gh" then
+        QuickHeal(nil, nil, {healType = "gh"})
+        return
+    end
+    if cmd == "fl" then
+        QuickHeal(nil, nil, {healType = "fl"})
         return
     end
     if cmd == "book" then
@@ -743,6 +785,7 @@ function QuickHeal_Command_Priest(msg)
     writeLine("/qh poh - Prayer of Healing on the raid group with highest total health deficit.")
     writeLine("/qh [mask] [type] [mod] - Heals the party/raid member that most needs it.")
     writeLine(" [mask]: player, target, targettarget, party, mt, nonmt, subgroup")
+    writeLine(" [type]: heal (auto), gh (Greater Heal only), fl (Flash Heal only), hot (Renew), book; [mod]: max, fh | spam")
     writeLine("/qh nearby [yards] [type] [mod] - Like /qh [type] [mod] (type: heal, hot), for any friendly unit within [yards] (default 40), in your group or not. Requires SuperWoW.")
     writeLine("/qh sound [on|off] - Toggles the warning sound on excessive overheal.")
     writeLine("/qh stopcast [on|off] - Toggles cancelling heals that are no longer needed (see /qh cfg for its settings).")

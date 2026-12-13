@@ -213,6 +213,17 @@ function QuickHeal_Druid_FindHealSpellToUse(target, healType, multiplier, forceM
     local minRankFH = QuickHealVariables.MinrankValueFH or 1
     local minRankNH = QuickHealVariables.MinrankValueNH or 1
 
+    -- "rgfh" (/qh rg fh, /qh rg spam): Regrowth at max rank without a health check
+    local spamRG = (healType == "rgfh")
+    if spamRG then
+        healType = "rg"
+        forceMaxHPS = true
+    end
+    -- "max" forms (/qh heal max, /qh ht max, /qh rg max): highest rank the sliders and mana allow
+    if forceMaxHPS and target then
+        healneed = 1000000
+    end
+
     -- Combat multipliers
     local k, K = QuickHeal_GetCombatMultipliers(incombat)
 
@@ -270,7 +281,7 @@ function QuickHeal_Druid_FindHealSpellToUse(target, healType, multiplier, forceM
     else
         -- Unhealthy target, has Regrowth - use Regrowth
         debug("Target unhealthy and Regrowth available, will use Regrowth")
-        if Health < RatioFull or QHV.TestMode or (QHV.PrecastAggro and QuickHeal_UnitHasAggro(target)) then
+        if spamRG or Health < RatioFull or QHV.TestMode or (QHV.PrecastAggro and QuickHeal_UnitHasAggro(target)) then
             SpellID = SpellIDsRG[1]; HealSize = (91 + healModRG * PF.RG1) * iregMod * gonMod
             if (healneed > (176 + healModRG * PF.RG2) * iregMod * gonMod * k or 2 <= minRankFH) and ManaLeft >= 164 * tsMod * mgMod and maxRankRG >= 2 and downRankFH >= 2 and SpellIDsRG[2] then
                 SpellID = SpellIDsRG[2]; HealSize = (176 + healModRG * PF.RG2) * iregMod * gonMod
@@ -467,6 +478,18 @@ function QuickHeal_Command_Druid(msg)
                 QuickHeal(arg1, nil, nil, true)
                 return
             end
+            if arg2 == "ht" and arg3 == "max" then
+                QuickHeal(arg1, nil, {healType = "ht"}, true)
+                return
+            end
+            if arg2 == "rg" and arg3 == "max" then
+                QuickHeal(arg1, nil, {healType = "rg"}, true)
+                return
+            end
+            if arg2 == "rg" and arg3 == "fh" then
+                QuickRegrowthSpam(arg1)
+                return
+            end
             if arg2 == "hot" and arg3 == "fh" then
                 QuickHOT(arg1, nil, nil, true, true)
                 return
@@ -504,6 +527,18 @@ function QuickHeal_Command_Druid(msg)
         end
         if arg4 == "heal" and arg5 == "max" then
             QuickHeal(nil, nil, nil, true)
+            return
+        end
+        if arg4 == "ht" and arg5 == "max" then
+            QuickHeal(nil, nil, {healType = "ht"}, true)
+            return
+        end
+        if arg4 == "rg" and arg5 == "max" then
+            QuickHeal(nil, nil, {healType = "rg"}, true)
+            return
+        end
+        if arg4 == "rg" and arg5 == "fh" then
+            QuickRegrowthSpam()
             return
         end
         if arg4 == "hot" and arg5 == "max" then
@@ -614,5 +649,6 @@ function QuickHeal_Command_Druid(msg)
     writeLine("/qh stopcast [on|off] - Toggles cancelling heals that are no longer needed (see /qh cfg for its settings).")
     writeLine("/qh cancelhealthy [on|off] - Toggles stopping a heal as soon as its target is above the healing threshold (full, for precasts).")
     writeLine(" [type]: heal (auto), ht (force Healing Touch), rg (force Regrowth), hot (Rejuvenation), swiftmend | sm (Swiftmend, only on targets with Rejuvenation or Regrowth)")
+    writeLine(" /qh [mask] rg fh | spam - Max rank Regrowth on the most hurt target without Regrowth, even at full health")
     writeLine(" [mod]: max (max rank), fh (firehose - max rank, no hp check)")
 end

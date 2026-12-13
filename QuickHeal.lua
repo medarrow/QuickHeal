@@ -942,6 +942,11 @@ function UnitHasRejuvenation(unit)
     return QuickHeal_HasBuff(unit, "Rejuvenation", 'Interface\\Icons\\Spell_Nature_Rejuvenation')
 end
 
+-- Returns true if unit has Regrowth (its heal-over-time part)
+function UnitHasRegrowth(unit)
+    return QuickHeal_HasBuff(unit, "Regrowth", 'Interface\\\\Icons\\\\Spell_Nature_ResistNature')
+end
+
 -- Returns true if unit has a HoT that Swiftmend can consume
 function UnitHasSwiftmendableHoT(unit)
     return UnitHasRejuvenation(unit)
@@ -1499,6 +1504,10 @@ local function Initialise()
     -- Commands that are the same for every class are handled in front of the class command
     local classCommand = SlashCmdList["QUICKHEAL"];
     SlashCmdList["QUICKHEAL"] = function(msg)
+        -- "spam" is another name for the "fh" (firehose) modifier
+        if msg then
+            msg = string.gsub(msg, "^(.*%s)[Ss][Pp][Aa][Mm](%s*)$", "%1fh%2")
+        end
         if not QuickHeal_Command_Nearby(msg) then
             classCommand(msg);
         end
@@ -3440,6 +3449,7 @@ end
 local function FindWhoToHeal(Restrict, extParam)
     local debugOn = QHV.DebugMode;
     local rejectUnit = extParam and extParam.rejectUnit;
+    local noHpCheck = extParam and extParam.noHpCheck;
     local GetRangeSpell = (extParam and extParam.instant) and GetCheckSpellHOT or GetCheckSpell;
     local RatioFull, TestMode, PetPriority = QHV.RatioFull, QHV.TestMode, QHV.PetPriority;
     local AllPlayersAreFull = true;
@@ -3506,9 +3516,9 @@ local function FindWhoToHeal(Restrict, extParam)
         local unitHealth = QH_GetUnitHealth(unit);
         local unitMaxHealth = QH_GetUnitMaxHealth(unit);
         -- Incoming heals only ever raise predicted health, so skip the lookup for healthy units
-        if TestMode or unitHealth / unitMaxHealth < RatioFull then
+        if noHpCheck or TestMode or unitHealth / unitMaxHealth < RatioFull then
             local PredictedHealthPct = (unitHealth + HealComm:getHeal(unit)) / unitMaxHealth;
-            if (PredictedHealthPct < RatioFull or TestMode) and PredictedHealthPct < healingTargetHealthPct then
+            if noHpCheck or ((PredictedHealthPct < RatioFull or TestMode) and PredictedHealthPct < healingTargetHealthPct) then
                 n = n + 1;
                 candUnit[n] = unit;
                 candKey[n] = PredictedHealthPct;
@@ -4444,7 +4454,7 @@ function QuickHeal(Target, SpellID, extParam, forceMaxHPS)
                 QuickHealBusy = false;
                 return;
             end
-            if skipFullCheck or targetPercentage < QHV.RatioFull or QHV.TestMode then
+            if skipFullCheck or extParam.noHpCheck or targetPercentage < QHV.RatioFull or QHV.TestMode then
                 -- Does need healing (fall through to healing code)
             else
                 -- Does not need healing
@@ -4586,7 +4596,7 @@ function QuickHeal(Target, SpellID, extParam, forceMaxHPS)
     end
 
     if SpellID then
-        NextHealIsExplicit = skipFullCheck;
+        NextHealIsExplicit = skipFullCheck or (extParam and extParam.explicit) or false;
         ExecuteHeal(Target, SpellID);
     else
         Message("You have no healing spells to cast", "Error", 2);
@@ -4792,6 +4802,20 @@ function QuickHolyShock(Target, range, forceMaxRank, noHpCheck)
         return;
     end
     QuickHOT(Target, nil, range and { range = range } or nil, forceMaxRank, noHpCheck);
+end
+
+-- Druid: max rank Regrowth on the most hurt unit that has no Regrowth yet, at any health (pre-HoT spam).
+-- Target: as for QuickHeal (a mask or a unit)
+local regrowthSpamParam = {
+    healType = "rgfh",
+    noHpCheck = true,
+    explicit = true, -- cast on purpose at full health: not cancelled as "no longer needed"
+    rejectUnit = function(unit) return UnitHasRegrowth(unit) end,
+    rejectReason = "already has Regrowth",
+    noTargetMessage = "Everyone has Regrowth",
+}
+function QuickRegrowthSpam(Target)
+    QuickHeal(Target, nil, regrowthSpamParam, true)
 end
 
 function ToggleDownrankWindow()

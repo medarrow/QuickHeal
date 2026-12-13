@@ -48,7 +48,7 @@ Examples: `/qh mt` heals only tanks. `/qh nearby 30` heals the most hurt friendl
 | `hot` | HoT spell (Renew, Rejuvenation) |
 | `heal max` | Direct heal at max rank |
 | `hot max` | HoT at max rank |
-| `hot fh` | Firehose — max rank HoT ignoring HP check |
+| `hot fh` | Firehose — max rank HoT ignoring HP check (`spam` works as another name for `fh`) |
 
 ### HPS Modes
 
@@ -75,6 +75,9 @@ Toggle with `/qh toggle`.
 | `/qh book` | Book of Prayer heal — alternates Greater Heal and Flash Heal |
 | `/qh poh` | Prayer of Healing on the raid group with highest total deficit |
 | `/qh [mask] book` | Book of Prayer with a target mask (e.g. `/qh mt book`) |
+| `/qh gh` / `/qh gh max` | Greater Heal only: rank by need / max rank the sliders allow |
+| `/qh fl` / `/qh fl max` | Flash Heal only: rank by need / max rank the sliders allow |
+| `/qh [mask] gh` | Greater Heal with a target mask (e.g. `/qh mt gh max`); `fl` works the same |
 
 ### Book of Prayer
 
@@ -128,6 +131,9 @@ Prayer of Healing on the most injured raid group.
 | `/qh [mask] ht` | Force Healing Touch with a target mask |
 | `/qh [mask] rg` | Force Regrowth with a target mask |
 | `/qh [mask] swiftmend` | Swiftmend with a target mask |
+| `/qh ht max` / `/qh rg max` | Max rank Healing Touch / Regrowth the sliders allow (also with a mask) |
+| `/qh heal max` | Max rank of whichever of Healing Touch or Regrowth is chosen |
+| `/qh rg fh` or `/qh rg spam` | Max rank Regrowth on the most hurt target that has no Regrowth yet, even at full health (pre-HoT). Works with a mask, e.g. `/qh mt rg fh` |
 
 ### Recommended Macros
 
@@ -167,6 +173,9 @@ Force max rank Regrowth regardless of heal need.
 | `/qh [mask] hs` | Holy Shock with a target mask (e.g. `/qh mt holyshock`) |
 | `/qh nearby [yards] hs` | Holy Shock any friendly unit within `yards` (default 40), grouped or not. Requires SuperWoW |
 | `/qh heal max` | Max rank Flash of Light (or Holy Light with Holy Judgement buff) |
+| `/qh hl` / `/qh hl max` | Holy Light only: rank by need / max rank the sliders allow |
+| `/qh fl` / `/qh fl max` | Flash of Light only: rank by need / max rank the sliders allow |
+| `/qh [mask] hl` | Holy Light with a target mask (e.g. `/qh mt hl max`); `fl` works the same |
 
 ### Blessing of Protection
 
@@ -202,6 +211,9 @@ Cast Holy Strike if 3+ targets are below 93% HP.
 | `/qh` | Optimal Healing Wave or Lesser Healing Wave |
 | `/qh chainheal` | Chain Heal on lowest health target |
 | `/qh chainheal max` | Max rank Chain Heal |
+| `/qh hw` / `/qh hw max` | Healing Wave only: rank by need / max rank the sliders allow |
+| `/qh lhw` / `/qh lhw max` | Lesser Healing Wave only: rank by need / max rank the sliders allow |
+| `/qh [mask] hw` | Healing Wave with a target mask (e.g. `/qh mt hw max`); `lhw` works the same |
 
 ### Recommended Macros
 

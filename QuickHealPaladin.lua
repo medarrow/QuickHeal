@@ -192,6 +192,49 @@ function QuickHeal_Paladin_FindSpellToUse(target, healType, multiplier, forceMax
         debug("Target is healthy", Health)
     end
 
+    -- Forced spell (/qh hl, /qh fl): only that spell, max rank allowed by the sliders with "max"
+    if healType == "hl" or healType == "fl" then
+        if not (Health < RatioFull or QHV.TestMode or not target or (QHV.PrecastAggro and QuickHeal_UnitHasAggro(target))) then
+            return nil, 0
+        end
+        local fast = (healType == "fl")
+        local ranks
+        if fast then
+            ranks = {
+                { rank = 1, baseHeal = 67, manaCost = 35, isFast = true },
+                { rank = 2, baseHeal = 102, manaCost = 50, isFast = true },
+                { rank = 3, baseHeal = 153, manaCost = 70, isFast = true },
+                { rank = 4, baseHeal = 206, manaCost = 90, isFast = true },
+                { rank = 5, baseHeal = 278, manaCost = 115, isFast = true },
+                { rank = 6, baseHeal = 348, manaCost = 140, isFast = true },
+                { rank = 7, baseHeal = 428, manaCost = 180, isFast = true },
+            }
+        else
+            ranks = {
+                { rank = 1, baseHeal = 43, manaCost = 35, pf = PF[1] },
+                { rank = 2, baseHeal = 83, manaCost = 60, pf = PF[6] },
+                { rank = 3, baseHeal = 173, manaCost = 110, pf = PF[14] },
+                { rank = 4, baseHeal = 333, manaCost = 190 },
+                { rank = 5, baseHeal = 522, manaCost = 275 },
+                { rank = 6, baseHeal = 739, manaCost = 365 },
+                { rank = 7, baseHeal = 999, manaCost = 465 },
+                { rank = 8, baseHeal = 1317, manaCost = 580 },
+                { rank = 9, baseHeal = 1680, manaCost = 660 },
+            }
+        end
+        SpellID, HealSize = QuickHeal_SelectSpellRank(ranks, {
+            healneed = forceMaxHPS and 1000000 or healneed,
+            manaLeft = ManaLeft,
+            healMod = fast and healMod15 or healMod25,
+            talentMod = hlMod,
+            downRank = fast and downRankFH or downRankNH,
+            minRank = fast and minRankFH or minRankNH,
+            k = k, K = K,
+            spellIDs = fast and SpellIDsFL or SpellIDsHL,
+        })
+        return SpellID, (HealSize or 0) * HDB
+    end
+
     if not forceMaxHPS then
         if Health < RatioFull or QHV.TestMode or not target or (QHV.PrecastAggro and QuickHeal_UnitHasAggro(target)) then
             -- Default to FL rank 1 or HL rank 1
@@ -402,6 +445,14 @@ function QuickHeal_Command_Paladin(msg)
                 QuickHeal(arg1, nil, nil, true)
                 return
             end
+            if arg2 == "hl" and arg3 == "max" then
+                QuickHeal(arg1, nil, {healType = "hl"}, true)
+                return
+            end
+            if arg2 == "fl" and arg3 == "max" then
+                QuickHeal(arg1, nil, {healType = "fl"}, true)
+                return
+            end
             if (arg2 == "hs" or arg2 == "holyshock") and arg3 == "fh" then
                 QuickHolyShock(arg1, nil, true, true)
                 return
@@ -441,6 +492,14 @@ function QuickHeal_Command_Paladin(msg)
             QuickHeal(nil, nil, nil, true)
             return
         end
+        if arg4 == "hl" and arg5 == "max" then
+            QuickHeal(nil, nil, {healType = "hl"}, true)
+            return
+        end
+        if arg4 == "fl" and arg5 == "max" then
+            QuickHeal(nil, nil, {healType = "fl"}, true)
+            return
+        end
         if (arg4 == "hs" or arg4 == "holyshock") and arg5 == "max" then
             QuickHolyShock(nil, nil, true, false)
             return
@@ -456,6 +515,14 @@ function QuickHeal_Command_Paladin(msg)
             end
             if arg5 == "heal" then
                 QuickHeal(arg4, nil, nil, false)
+                return
+            end
+            if arg5 == "hl" then
+                QuickHeal(arg4, nil, {healType = "hl"})
+                return
+            end
+            if arg5 == "fl" then
+                QuickHeal(arg4, nil, {healType = "fl"})
                 return
             end
         end
@@ -489,6 +556,14 @@ function QuickHeal_Command_Paladin(msg)
     end
     if cmd == "dll" then
         QuickHeal_ReportDLLStatus()
+        return
+    end
+    if cmd == "hl" then
+        QuickHeal(nil, nil, {healType = "hl"})
+        return
+    end
+    if cmd == "fl" then
+        QuickHeal(nil, nil, {healType = "fl"})
         return
     end
     if cmd == "heal" then
@@ -527,7 +602,7 @@ function QuickHeal_Command_Paladin(msg)
     writeLine("/qh sound [on|off] - Toggles the warning sound on excessive overheal.")
     writeLine("/qh stopcast [on|off] - Toggles cancelling heals that are no longer needed (see /qh cfg for its settings).")
     writeLine("/qh cancelhealthy [on|off] - Toggles stopping a heal as soon as its target is above the healing threshold (full, for precasts).")
-    writeLine(" [type]: heal (direct heal), hs | holyshock (Holy Shock; nothing while on cooldown)")
+    writeLine(" [type]: heal (direct heal), hl (Holy Light only), fl (Flash of Light only), hs | holyshock (Holy Shock; nothing while on cooldown)")
     writeLine(" [mod]: max (max rank), fh (firehose - max rank, no hp check)")
 end
 

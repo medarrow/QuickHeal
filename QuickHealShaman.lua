@@ -285,6 +285,51 @@ function QuickHeal_Shaman_FindHealSpellToUse(target, healType, multiplier, force
         debug("Target is healthy", Health)
     end
 
+    -- Forced spell (/qh hw, /qh lhw): only that spell, max rank allowed by the sliders with "max"
+    if healType == "hw" or healType == "lhw" then
+        if not (Health < RatioFull or QHV.TestMode or not target or (QHV.PrecastAggro and QuickHeal_UnitHasAggro(target))) then
+            return nil, 0
+        end
+        local fast = (healType == "lhw")
+        local ranks
+        if fast then
+            ranks = {
+                { rank = 1, baseHeal = 174, manaCost = 105, isFast = true },
+                { rank = 2, baseHeal = 264, manaCost = 145, isFast = true },
+                { rank = 3, baseHeal = 359, manaCost = 185, isFast = true },
+                { rank = 4, baseHeal = 486, manaCost = 235, isFast = true },
+                { rank = 5, baseHeal = 668, manaCost = 305, isFast = true },
+                { rank = 6, baseHeal = 880, manaCost = 380, isFast = true },
+            }
+        else
+            ranks = {
+                { rank = 1, baseHeal = 39, manaCost = 25, pf = PF[1], castMod = healMod15 },
+                { rank = 2, baseHeal = 71, manaCost = 45, pf = PF[6], castMod = healMod20 },
+                { rank = 3, baseHeal = 142, manaCost = 80, pf = PF[12], castMod = healMod25 },
+                { rank = 4, baseHeal = 292, manaCost = 155, pf = PF[18] },
+                { rank = 5, baseHeal = 408, manaCost = 200 },
+                { rank = 6, baseHeal = 579, manaCost = 265 },
+                { rank = 7, baseHeal = 797, manaCost = 340 },
+                { rank = 8, baseHeal = 1092, manaCost = 440 },
+                { rank = 9, baseHeal = 1464, manaCost = 560 },
+                { rank = 10, baseHeal = 1735, manaCost = 620 },
+            }
+        end
+        local fk, fK = QuickHeal_GetCombatMultipliers(incombat)
+        SpellID, HealSize = QuickHeal_SelectSpellRank(ranks, {
+            healneed = forceMaxHPS and 1000000 or healneed,
+            manaLeft = ManaLeft,
+            healMod = fast and healModLHW or healMod30,
+            talentMod = hwMod,
+            manaMod = tfMod,
+            downRank = fast and downRankFH or downRankNH,
+            minRank = fast and minRankFH or minRankNH,
+            k = fk, K = fK,
+            spellIDs = fast and SpellIDsLHW or SpellIDsHW,
+        })
+        return SpellID, (HealSize or 0) * HDB
+    end
+
     -- Combat multipliers
     local k = 0.9 -- Fast spells (LHW)
     local K = 0.8 -- Slow spells (HW)
@@ -419,6 +464,14 @@ function QuickHeal_Command_Shaman(msg)
                 QuickHeal(arg1, nil, nil, true)
                 return
             end
+            if arg2 == "hw" and arg3 == "max" then
+                QuickHeal(arg1, nil, {healType = "hw"}, true)
+                return
+            end
+            if arg2 == "lhw" and arg3 == "max" then
+                QuickHeal(arg1, nil, {healType = "lhw"}, true)
+                return
+            end
             if arg2 == "chainheal" and arg3 == "max" then
                 QuickChainHeal(arg1, nil, nil, true, true)
                 return
@@ -458,6 +511,14 @@ function QuickHeal_Command_Shaman(msg)
             QuickHeal(nil, nil, nil, true)
             return
         end
+        if arg4 == "hw" and arg5 == "max" then
+            QuickHeal(nil, nil, {healType = "hw"}, true)
+            return
+        end
+        if arg4 == "lhw" and arg5 == "max" then
+            QuickHeal(nil, nil, {healType = "lhw"}, true)
+            return
+        end
         if arg4 == "player" or arg4 == "target" or arg4 == "targettarget" or arg4 == "party" or arg4 == "subgroup" or arg4 == "mt" or arg4 == "nonmt" then
             if arg5 == "chainheal" then
                 QuickChainHeal(arg4, nil, nil, false)
@@ -465,6 +526,14 @@ function QuickHeal_Command_Shaman(msg)
             end
             if arg5 == "heal" then
                 QuickHeal(arg4, nil, nil, false)
+                return
+            end
+            if arg5 == "hw" then
+                QuickHeal(arg4, nil, {healType = "hw"})
+                return
+            end
+            if arg5 == "lhw" then
+                QuickHeal(arg4, nil, {healType = "lhw"})
                 return
             end
         end
@@ -500,6 +569,14 @@ function QuickHeal_Command_Shaman(msg)
         QuickHeal_ReportDLLStatus()
         return
     end
+    if cmd == "hw" then
+        QuickHeal(nil, nil, {healType = "hw"})
+        return
+    end
+    if cmd == "lhw" then
+        QuickHeal(nil, nil, {healType = "lhw"})
+        return
+    end
     if cmd == "chainheal" then
         QuickChainHeal()
         return
@@ -529,6 +606,7 @@ function QuickHeal_Command_Shaman(msg)
     writeLine("/qh reset - Reset configuration to default parameters.")
     writeLine("/qh [mask] [type] [mod] - Heals the party/raid member that most needs it.")
     writeLine(" [mask]: player, target, targettarget, party, mt, nonmt, subgroup")
+    writeLine(" [type]: heal (auto), hw (Healing Wave only), lhw (Lesser Healing Wave only), chainheal; [mod]: max")
     writeLine("/qh nearby [yards] - Heals the most hurt friendly unit within [yards] (default 40), in your group or not. Requires SuperWoW.")
     writeLine("/qh sound [on|off] - Toggles the warning sound on excessive overheal.")
     writeLine("/qh stopcast [on|off] - Toggles cancelling heals that are no longer needed (see /qh cfg for its settings).")
