@@ -128,26 +128,51 @@ for i = 1, 8 do
     FilterRaidGroupKey[i] = "FilterRaidGroup" .. i
 end
 
--- Returns true only when a DLL positively reports that spellName cannot reach unit.
--- Used as a cheap pre-filter so the (expensive) targeting-mode range check is only
--- entered for units that have a real chance of being healable. Anything uncertain
--- returns false and is left to SpellCanTargetUnit to decide.
-local function QH_DefinitelyOutOfRange(spellName, unit)
-    if not spellName then return false end
+-- Maximum range in yards of the heals QuickHeal casts, where it is not the usual 40
+local SpellMaxRange = {
+    [QUICKHEAL_SPELL_HOLY_SHOCK or "Holy Shock"] = 20,
+}
+
+-- Asks the client DLLs whether spellName can reach unit.
+-- Returns 1 (in range), 0 (out of range) or nil when no DLL can tell; the targeting-cursor check
+-- (SpellCanTargetUnit) is then needed.
+--   Nampower IsSpellInRange and ClassicAPI C_Spell.IsSpellInRange use the client's own spell range
+--   rule. UnitXP only gives the distance between centres; a spell reaches a bit further (to the
+--   target's edge), so a distance within the spell's range is a sure "in range", more than 5 yards
+--   beyond it a sure "out of range", and anything between is left undecided.
+local function QH_RangeState(spellName, unit)
+    if not spellName then return nil end
     if has_nampower and IsSpellInRange then
-        -- Nampower: 1 = in range, 0 = out of range, -1 = not applicable
+        -- Nampower: 1 = in range, 0 = out of range, nil = not a spell this check applies to
         local success, result = pcall(IsSpellInRange, spellName, unit)
-        if success then
-            if result == 0 then return true end
-            if result == 1 then return false end
+        if success and (result == 1 or result == 0) then
+            return result
         end
     end
     if CLASSIC_API_VERSION and C_Spell and C_Spell.IsSpellInRange then
         -- ClassicAPI: true / false / nil (nil = rangeless or unresolvable)
         local success, result = pcall(C_Spell.IsSpellInRange, spellName, unit)
-        if success and result == false then return true end
+        if success then
+            if result == true then return 1 end
+            if result == false then return 0 end
+        end
     end
-    return false
+    if has_unitxp then
+        local distance = QH_GetDistance('player', unit)
+        local range = SpellMaxRange[spellName] or 40
+        if distance and distance <= range then
+            return 1
+        elseif distance and distance > range + 5 then
+            -- further than any target's edge could reach
+            return 0
+        end
+    end
+    return nil
+end
+
+-- Returns true only when a DLL positively reports that spellName cannot reach unit.
+local function QH_DefinitelyOutOfRange(spellName, unit)
+    return QH_RangeState(spellName, unit) == 0
 end
 
 function QH_IsSpellInRange(spellNameOrId, target)
@@ -1008,6 +1033,15 @@ local function EvaluateUnitCondition(unit, condition, debugText, explain)
     end
 end
 
+-- Totems are friendly, have health and can be targeted, but heals cannot be cast on them.
+-- UnitCreatureType is localized: enUS/deDE/frFR, esES, ruRU, zhCN, zhTW.
+local TotemCreatureTypes = { ["Totem"] = true, ["T\195\179tem"] = true, ["\208\162\208\190\209\130\208\181\208\188"] = true,
+    ["\229\155\190\232\133\190"] = true, ["\229\156\150\233\168\176"] = true }
+
+local function IsTotem(unit)
+    return not UnitIsPlayer(unit) and TotemCreatureTypes[UnitCreatureType(unit) or ""] or false
+end
+
 -- Return true if the unit passes all cheap healability checks (everything except line of sight).
 -- The raid scan uses this for every unit and only pays for the line-of-sight raycast on the
 -- few units that actually need healing.
@@ -1029,6 +1063,9 @@ local function UnitIsHealableNoLoS(unit, explain)
             return false
         end
         if EvaluateUnitCondition(unit, UnitIsVisible(unit), "is not visible to client", explain) then
+            return false
+        end
+        if EvaluateUnitCondition(unit, not IsTotem(unit), "is a totem", explain) then
             return false
         end
     else
@@ -2896,6 +2933,7 @@ local candUnit, candKey = {}, {}
 -- State of the lazily entered targeting-mode range check
 local rcActive, rcFailed, rcTargetCleared = false, false, false
 local rcOldPlaySound, rcSlot, rcSpellName, rcTargetGuid
+local rcRangeSpell -- spell whose range the DLL query checks (the spell to cast, where it differs)
 
 -- A friendly target takes the heal instead of letting it go to the cursor, even when that target is
 -- out of range or line of sight (the cast then simply fails), so it has to be cleared either way.
@@ -2914,9 +2952,18 @@ local function RangeCheck_RestoreTarget()
     end
 end
 
-local function RangeCheck_Reset(slot, spellName)
+local function RangeCheck_Reset(slot, spellName, rangeSpell)
     rcActive, rcFailed, rcTargetCleared = false, false, false
     rcSlot, rcSpellName = slot, spellName
+    rcRangeSpell = rangeSpell or spellName
+end
+
+-- True if Nampower reports that the check spell itself is being cast
+local function CheckSpellIsCasting()
+    if not (has_nampower and GetCastInfo and rcSpellName) then return false end
+    local ok, info = pcall(GetCastInfo)
+    if not (ok and info and info.spellId) then return false end
+    return QH_GetSpellInfo(info.spellId) == rcSpellName
 end
 
 -- Puts the check spell on the cursor so SpellCanTargetUnit can be used.
@@ -2943,7 +2990,11 @@ local function RangeCheck_Begin()
         _CastSpell(rcSlot, BOOKTYPE_SPELL)
     end
     if not SpellIsTargeting() then
-        SpellStopCasting() -- flush any spell Nampower queued instead of targeting mode
+        -- The check spell did not go to the cursor. If it started casting instead, stop it; anything
+        -- else being cast (or nothing) is left alone, so a cast in progress is never interrupted.
+        if CheckSpellIsCasting() then
+            SpellStopCasting()
+        end
         -- Reacquire target if it was cleared
         RangeCheck_RestoreTarget()
         -- Reinsert the PlaySound
@@ -3223,7 +3274,8 @@ local function VerifyCandidate(unit, debugOn, hasHoT)
         end
         return 0
     end
-    if QH_DefinitelyOutOfRange(rcSpellName, unit) then
+    local range = QH_RangeState(rcRangeSpell, unit)
+    if range == 0 then
         if debugOn then
             QuickHeal_debug(UnitFullName(unit) .. " (" .. unit .. ")", "is out-of-range");
         end
@@ -3237,6 +3289,14 @@ local function VerifyCandidate(unit, debugOn, hasHoT)
             QuickHeal_debug(unit, "is not in line of sight");
         end
         return 0
+    end
+    if range == 1 then
+        -- In range by the client DLLs: no need to put the check spell on the cursor
+        if debugOn then
+            QuickHeal_debug(string.format("%s (%s) : %d/%d", UnitFullName(unit), unit, QH_GetUnitHealth(unit),
+                QH_GetUnitMaxHealth(unit)));
+        end
+        return 1
     end
     if not RangeCheck_Begin() then
         return nil
@@ -3291,13 +3351,17 @@ local function FindAggroTarget(nPlayers, preference, hasHoT, debugOn)
     for k = 1, nPlayers do
         local unit = scanPlayers[k]
         if not IsBlacklisted(UnitFullName(unit)) and QuickHeal_UnitHasAggro(unit)
-            and not QH_DefinitelyOutOfRange(rcSpellName, unit)
+            and not QH_DefinitelyOutOfRange(rcRangeSpell, unit)
             and not (hasHoT and hasHoT(unit))
             and QH_InLineOfSight('player', unit) then
-            if not RangeCheck_Begin() then
-                return false
+            local reachable = QH_RangeState(rcRangeSpell, unit) == 1
+            if not reachable then
+                if not RangeCheck_Begin() then
+                    return false
+                end
+                reachable = SpellCanTargetUnit(unit)
             end
-            if SpellCanTargetUnit(unit) then
+            if reachable then
                 local maxHealth = QH_GetUnitMaxHealth(unit)
                 if not best or (lowest and maxHealth < bestMaxHealth) or (not lowest and maxHealth > bestMaxHealth) then
                     best = unit
@@ -3327,13 +3391,13 @@ local function TargetHasPriority(hasHoT, debugOn)
     if predicted >= QHV.RatioFull and not QHV.TestMode then
         return false
     end
-    if IsBlacklisted(UnitFullName('target')) or QH_DefinitelyOutOfRange(rcSpellName, 'target')
+    if IsBlacklisted(UnitFullName('target')) or QH_DefinitelyOutOfRange(rcRangeSpell, 'target')
         or (hasHoT and hasHoT('target')) or not QH_InLineOfSight('player', 'target') then
         return false
     end
-    if not has_nampower then
-        -- No direct range query: ask SpellCanTargetUnit. The target is cleared meanwhile, so this
-        -- needs the token the unit has in the group.
+    if QH_RangeState(rcRangeSpell, 'target') ~= 1 then
+        -- No definite answer from the DLLs: ask SpellCanTargetUnit. The target is cleared meanwhile,
+        -- so this needs the token the unit has in the group.
         local token
         if UnitIsUnit('target', 'player') then
             return true
@@ -3544,6 +3608,9 @@ local function FindWhoToHOT(Restrict, extParam, noHpCheck)
 
     -- Target Priority
     RangeCheck_Reset(GetCheckSpellHOT());
+    if PlayerClass == "paladin" then
+        rcRangeSpell = QUICKHEAL_SPELL_HOLY_SHOCK;
+    end
     local targetFirst = false;
     if PlayerClass ~= "shaman" then -- no HoT
         targetFirst = TargetHasPriority(hasHoT, debugOn);
@@ -3590,6 +3657,9 @@ local function FindWhoToHOT(Restrict, extParam, noHpCheck)
     local healingTarget = nil;
     local healingTargetHealthPct = 1;
     RangeCheck_Reset(GetCheckSpellHOT());
+    if PlayerClass == "paladin" then
+        rcRangeSpell = QUICKHEAL_SPELL_HOLY_SHOCK;
+    end
 
     -- Examine Healable Players
     --   noHpCheck: every player is a candidate, lowest predicted health first
@@ -4064,10 +4134,41 @@ end
 
 -- Heals the specified Target with the specified Spell
 -- If parameters are missing they will be determined automatically
+-- True while a new heal cannot be started: a cast is in progress (Nampower) or the check spell is on
+-- cooldown, which includes the global cooldown. Nampower's GetCastInfo() returns nil when only the
+-- global cooldown runs (after an instant spell), so the spell cooldown is checked as well. Without
+-- this, a range check during the global cooldown gets the check spell queued by Nampower.
+local function CannotCastNow(slot, who)
+    if has_nampower and GetCastInfo then
+        local ok, castInfo = pcall(GetCastInfo)
+        if ok and castInfo then
+            if castInfo.castRemainingMs and castInfo.castRemainingMs > 0 then
+                QuickHeal_debug(who .. " blocked: cast in progress (" .. castInfo.castRemainingMs .. "ms remaining)")
+                return true
+            end
+            if castInfo.gcdRemainingMs and castInfo.gcdRemainingMs > 0 then
+                QuickHeal_debug(who .. " blocked: on GCD (" .. castInfo.gcdRemainingMs .. "ms remaining)")
+                return true
+            end
+        end
+    end
+    if slot then
+        local start, duration = GetSpellCooldown(slot, BOOKTYPE_SPELL)
+        if start and duration and start > 0 and duration > 0 then
+            QuickHeal_debug(who .. " blocked: on cooldown")
+            return true
+        end
+    end
+    return false
+end
+
 function QuickChainHeal(Target, SpellID, extParam, forceMaxRank)
     -- If a heal is already in progress, let it finish
     if HealingTarget then
         QuickHeal_debug("Heal already in progress on " .. (UnitFullName(HealingTarget) or HealingTarget) .. ", ignoring");
+        return;
+    end
+    if CannotCastNow(GetCheckSpell(), "QuickChainHeal") then
         return;
     end
 
@@ -4162,7 +4263,14 @@ function QuickChainHeal(Target, SpellID, extParam, forceMaxRank)
         end
     else
         -- Target not specified, determine automatically
-        Target = FindWhoToHeal(Restrict, extParam)
+        local ok;
+        ok, Target = pcall(FindWhoToHeal, Restrict, extParam)
+        if not ok then
+            RangeCheck_End();
+            SetCVar("autoSelfCast", AutoSelfCast);
+            QuickHealBusy = false;
+            error(Target, 0);
+        end
         if not Target then
             -- No healing target found
             if Target == false then
@@ -4268,22 +4376,10 @@ function QuickHeal(Target, SpellID, extParam, forceMaxHPS)
         return;
     end
 
-    -- Block if on GCD or mid-cast to prevent CastCheckSpell() from
-    -- queuing a range-check spell through Nampower
-    if has_nampower and GetCastInfo then
-        local ok, castInfo = pcall(GetCastInfo)
-        if ok and castInfo then
-            if castInfo.castRemainingMs and castInfo.castRemainingMs > 0 then
-                QuickHeal_debug("QuickHeal blocked: cast in progress ("
-                    .. castInfo.castRemainingMs .. "ms remaining)")
-                return
-            end
-            if castInfo.gcdRemainingMs and castInfo.gcdRemainingMs > 0 then
-                QuickHeal_debug("QuickHeal blocked: on GCD ("
-                    .. castInfo.gcdRemainingMs .. "ms remaining)")
-                return
-            end
-        end
+    -- Block if on GCD or mid-cast to prevent the range check from
+    -- queuing (and then interrupting) the check spell through Nampower
+    if CannotCastNow(GetCheckSpell(), "QuickHeal") then
+        return
     end
 
     QuickHealBusy = true;
@@ -4398,7 +4494,14 @@ function QuickHeal(Target, SpellID, extParam, forceMaxHPS)
         end
     else
         -- Target not specified, determine automatically
-        Target = FindWhoToHeal(Restrict, extParam)
+        local ok;
+        ok, Target = pcall(FindWhoToHeal, Restrict, extParam)
+        if not ok then
+            RangeCheck_End();
+            SetCVar("autoSelfCast", AutoSelfCast);
+            QuickHealBusy = false;
+            error(Target, 0);
+        end
         if not Target then
             -- No healing target found
             if Target == false then
@@ -4614,22 +4717,10 @@ local function QuickHOT_Inner(Target, SpellID, extParam, forceMaxRank, noHpCheck
 end
 
 function QuickHOT(Target, SpellID, extParam, forceMaxRank, noHpCheck)
-    -- Block if on GCD or mid-cast to prevent CastCheckSpellHOT() from
-    -- queuing a range-check spell through Nampower
-    if has_nampower and GetCastInfo then
-        local ok, castInfo = pcall(GetCastInfo)
-        if ok and castInfo then
-            if castInfo.castRemainingMs and castInfo.castRemainingMs > 0 then
-                QuickHeal_debug("QuickHOT blocked: cast in progress ("
-                    .. castInfo.castRemainingMs .. "ms remaining)")
-                return
-            end
-            if castInfo.gcdRemainingMs and castInfo.gcdRemainingMs > 0 then
-                QuickHeal_debug("QuickHOT blocked: on GCD ("
-                    .. castInfo.gcdRemainingMs .. "ms remaining)")
-                return
-            end
-        end
+    -- Block if on GCD or mid-cast to prevent the range check from
+    -- queuing (and then interrupting) the check spell through Nampower
+    if CannotCastNow(GetCheckSpellHOT(), "QuickHOT") then
+        return
     end
 
     QuickHealBusy = true;
@@ -4643,6 +4734,7 @@ function QuickHOT(Target, SpellID, extParam, forceMaxRank, noHpCheck)
     QuickHealBusy = false;
 
     if not ok then
+        RangeCheck_End()
         QuickHeal_debug("QuickHOT error: " .. tostring(err))
     end
 end
