@@ -1622,6 +1622,56 @@ local function GetOtherIncomingHeals(unitName)
     return total
 end
 
+-- Network latency in seconds (round trip, as the client reports it)
+local function Latency()
+    local ok, _, _, latency = pcall(GetNetStats)
+    if ok and latency then
+        return latency / 1000
+    end
+    return 0
+end
+
+-- Our last finished heal. The cast bar ends before the server applies the heal and HealComm stops
+-- counting it at that moment, so for a short while the target still looks hurt and a fast key press
+-- would heal it again. Until its health rises (the heal landed) or the window passes, the heal is
+-- still counted as incoming on that unit.
+local RecentHealUnit, RecentHealAmount, RecentHealHealth, RecentHealUntil = nil, 0, 0, 0
+
+local function RememberFinishedHeal(unit, amount)
+    if not unit or not UnitExists(unit) then return end
+    if not amount or amount <= 0 then
+        -- size unknown (a spell named by the caller): assume it tops the unit up
+        amount = QH_GetUnitMaxHealth(unit) - QH_GetUnitHealth(unit)
+        if amount <= 0 then return end
+    end
+    RecentHealUnit = QH_GetUnitGUID(unit) or unit
+    RecentHealAmount = amount
+    RecentHealHealth = QH_GetUnitHealth(unit)
+    local window = 0.5 + 2 * Latency()
+    if window > 2 then window = 2 end
+    RecentHealUntil = GetTime() + window
+end
+
+-- Our just-finished heal on unit that has not landed yet (0 if none)
+local function RecentOwnHeal(unit)
+    if not RecentHealUnit then return 0 end
+    if GetTime() > RecentHealUntil then
+        RecentHealUnit = nil
+        return 0
+    end
+    if not UnitIsUnit(unit, RecentHealUnit) then return 0 end
+    if QH_GetUnitHealth(unit) > RecentHealHealth then
+        RecentHealUnit = nil -- it landed
+        return 0
+    end
+    return RecentHealAmount
+end
+
+-- Heals on the way to unit: other healers' (HealComm) and our own that has not landed yet
+local function IncomingHeal(unit)
+    return (HealComm:getHeal(unit) or 0) + RecentOwnHeal(unit)
+end
+
 -- State of the cast being monitored (see StartMonitor)
 local MonitorIsPrecast = false   -- target was already above the healing threshold (aggro precast / test mode)
 local MonitorSoundPlayed = false -- overheal warning sound already played for this heal
@@ -1658,12 +1708,14 @@ local function CastTimeRemaining()
     return nil
 end
 
--- True when the Cancel Window setting allows the cast to be stopped now
+-- True when the Cancel Window setting allows the cast to be stopped now. The window is widened by the
+-- network latency: a cancel needs that long to reach the server, so one sent with only the window left
+-- on the client's cast bar can arrive after the heal has already gone out.
 local function StopcastWindowOpen()
     local window = QHV.StopcastCheckWindow or 0
     if window <= 0 then return true end
     local left = CastTimeRemaining()
-    return left == nil or left <= window
+    return left == nil or left <= window + Latency()
 end
 
 -- Health fraction of the healing target, counting other healers' incoming heals
@@ -1985,9 +2037,13 @@ function QuickHeal_OnEvent()
             if ok and info then
                 QuickHeal_debug("Ignoring stale SPELLCAST_STOP (cast still active, spellId=" .. (info.spellId or "?") .. ")")
             else
+                RememberFinishedHeal(HealingTarget, HealingSpellSize);
                 StopMonitor(event);
             end
         else
+            if event == "SPELLCAST_STOP" then
+                RememberFinishedHeal(HealingTarget, HealingSpellSize);
+            end
             StopMonitor(event);
         end
     elseif (event == "LEARNED_SPELL_IN_TAB") or (event == "SPELLS_CHANGED") then
@@ -3375,7 +3431,7 @@ local function FindAggroTarget(nPlayers, preference, hasHoT, debugOn)
                 if not best or (lowest and maxHealth < bestMaxHealth) or (not lowest and maxHealth > bestMaxHealth) then
                     best = unit
                     bestMaxHealth = maxHealth
-                    bestPct = (QH_GetUnitHealth(unit) + HealComm:getHeal(unit)) / maxHealth
+                    bestPct = (QH_GetUnitHealth(unit) + IncomingHeal(unit)) / maxHealth
                     if debugOn then
                         QuickHeal_debug("  Aggro target: " .. UnitFullName(unit) .. " (" .. unit .. ")");
                     end
@@ -3396,7 +3452,7 @@ local function TargetHasPriority(hasHoT, debugOn)
         or not UnitIsHealableNoLoS('target', debugOn) then
         return false
     end
-    local predicted = (QH_GetUnitHealth('target') + HealComm:getHeal('target')) / QH_GetUnitMaxHealth('target')
+    local predicted = (QH_GetUnitHealth('target') + IncomingHeal('target')) / QH_GetUnitMaxHealth('target')
     if predicted >= QHV.RatioFull and not QHV.TestMode then
         return false
     end
@@ -3456,7 +3512,7 @@ local function FindWhoToHeal(Restrict, extParam)
     local AllPetsAreFull = true;
 
     -- Self Preservation (uses accurate health with Nampower)
-    local selfPercentage = (QH_GetUnitHealth('player') + HealComm:getHeal('player')) / QH_GetUnitMaxHealth('player');
+    local selfPercentage = (QH_GetUnitHealth('player') + IncomingHeal('player')) / QH_GetUnitMaxHealth('player');
     if (selfPercentage < QHV.RatioForceself) and (selfPercentage < RatioFull)
         and not (rejectUnit and rejectUnit('player')) then
         QuickHeal_debug("********** Self Preservation **********");
@@ -3517,7 +3573,7 @@ local function FindWhoToHeal(Restrict, extParam)
         local unitMaxHealth = QH_GetUnitMaxHealth(unit);
         -- Incoming heals only ever raise predicted health, so skip the lookup for healthy units
         if noHpCheck or TestMode or unitHealth / unitMaxHealth < RatioFull then
-            local PredictedHealthPct = (unitHealth + HealComm:getHeal(unit)) / unitMaxHealth;
+            local PredictedHealthPct = (unitHealth + IncomingHeal(unit)) / unitMaxHealth;
             if noHpCheck or ((PredictedHealthPct < RatioFull or TestMode) and PredictedHealthPct < healingTargetHealthPct) then
                 n = n + 1;
                 candUnit[n] = unit;
@@ -3600,7 +3656,7 @@ local function FindWhoToHOT(Restrict, extParam, noHpCheck)
     end
 
     -- Self Preservation (uses accurate health with Nampower)
-    local selfPercentage = (QH_GetUnitHealth('player') + HealComm:getHeal('player')) / QH_GetUnitMaxHealth('player');
+    local selfPercentage = (QH_GetUnitHealth('player') + IncomingHeal('player')) / QH_GetUnitMaxHealth('player');
     if (selfPercentage < QHV.RatioForceself) and (selfPercentage < RatioFull) then
         QuickHeal_debug("********** Self Preservation **********");
         if PlayerClass == "priest" then
@@ -3682,10 +3738,10 @@ local function FindWhoToHOT(Restrict, extParam, noHpCheck)
         if noHpCheck then
             n = n + 1;
             candUnit[n] = unit;
-            candKey[n] = (unitHealth + HealComm:getHeal(unit)) / unitMaxHealth;
+            candKey[n] = (unitHealth + IncomingHeal(unit)) / unitMaxHealth;
         elseif TestMode or unitHealth / unitMaxHealth < RatioFull then
             -- Incoming heals only ever raise predicted health, so healthy units were skipped above
-            local IncHeal = HealComm:getHeal(unit);
+            local IncHeal = IncomingHeal(unit);
             local PredictedHealthPct = (unitHealth + IncHeal) / unitMaxHealth;
             local PredictedMissingHealth = unitMaxHealth - unitHealth - IncHeal;
             if (PredictedHealthPct < RatioFull or TestMode) and PredictedMissingHealth > 0 then
@@ -4219,7 +4275,7 @@ function QuickChainHeal(Target, SpellID, extParam, forceMaxRank)
                 QH_GetUnitMaxHealth(Target)));
             local targetPercentage;
             if QuickHeal_UnitHasHealthInfo(Target) then
-                targetPercentage = (QH_GetUnitHealth(Target) + HealComm:getHeal(UnitName(Target))) / QH_GetUnitMaxHealth(Target);
+                targetPercentage = (QH_GetUnitHealth(Target) + HealComm:getHeal(UnitName(Target)) + RecentOwnHeal(Target)) / QH_GetUnitMaxHealth(Target);
             else
                 targetPercentage = QH_GetUnitHealth(Target) / 100;
             end
@@ -4443,7 +4499,7 @@ function QuickHeal(Target, SpellID, extParam, forceMaxHPS)
                 QH_GetUnitMaxHealth(Target)));
             local targetPercentage;
             if QuickHeal_UnitHasHealthInfo(Target) then
-                targetPercentage = (QH_GetUnitHealth(Target) + HealComm:getHeal(UnitName(Target))) / QH_GetUnitMaxHealth(Target);
+                targetPercentage = (QH_GetUnitHealth(Target) + HealComm:getHeal(UnitName(Target)) + RecentOwnHeal(Target)) / QH_GetUnitMaxHealth(Target);
             else
                 targetPercentage = QH_GetUnitHealth(Target) / 100;
             end
@@ -4650,7 +4706,7 @@ local function QuickHOT_Inner(Target, SpellID, extParam, forceMaxRank, noHpCheck
         if UnitIsHealable(Target, true) then
             local targetPercentage;
             if QuickHeal_UnitHasHealthInfo(Target) then
-                targetPercentage = (QH_GetUnitHealth(Target) + HealComm:getHeal(UnitName(Target))) / QH_GetUnitMaxHealth(Target);
+                targetPercentage = (QH_GetUnitHealth(Target) + HealComm:getHeal(UnitName(Target)) + RecentOwnHeal(Target)) / QH_GetUnitMaxHealth(Target);
             else
                 targetPercentage = QH_GetUnitHealth(Target) / 100;
             end
